@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Christmas wish for you</title>
+<link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@700&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0}
+  body{min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center;color:#fff8ec;
+    font-family:Nunito,system-ui,sans-serif;background:linear-gradient(#0d2447,#1b4a6b) fixed;overflow-x:hidden}
+  main{position:relative;z-index:1;width:min(100%,420px)}
+  h1{font-family:"Mountains of Christmas",cursive;font-size:clamp(2.2rem,10vw,3.2rem);line-height:1.1;overflow-wrap:anywhere}
+  p{margin:12px 0;line-height:1.5}
+  [hidden]{display:none!important}
+  input,.btn{font:inherit;border-radius:999px;padding:12px 20px;border:0}
+  input{width:100%;margin:12px 0;background:#fff8ec;color:#14233b;text-align:center}
+  .btn{background:#c62f3b;color:#fff;font-weight:700;cursor:pointer}
+  :focus-visible{outline:3px solid #ffd166;outline-offset:3px}
+  .portrait{position:relative;width:min(72vw,270px);aspect-ratio:1;margin:96px auto 20px}
+  .lens{width:100%;height:100%;border-radius:50%;overflow:hidden;border:7px solid #ffd166;background:#17365c;display:grid;place-items:center}
+  video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  .hat{position:absolute;width:88%;left:10%;bottom:82%;pointer-events:none}
+  .tree{display:block;margin:18px auto 6px;width:150px;background:none;border:0;cursor:pointer;color:inherit;font:700 1rem Nunito,sans-serif;transition:transform .2s}
+  .tree:hover{transform:scale(1.07)}
+  .flake{position:fixed;top:-12px;border-radius:50%;background:#fff;opacity:.7;animation:fall linear infinite;pointer-events:none}
+  @keyframes fall{to{transform:translate(30px,105vh)}}
+  @media (prefers-reduced-motion:reduce){.flake{display:none}.tree{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <form id="start">
+    <h1>Someone has a Christmas wish for you</h1>
+    <p>Type your name, then allow the camera to try on your hat. Your video stays on your device.</p>
+    <input id="name" maxlength="30" placeholder="Your name" aria-label="Your name" required>
+    <button class="btn">Open my wish</button>
+  </form>
+
+  <section id="wish" hidden>
+    <div class="portrait">
+      <div class="lens">
+        <video id="cam" autoplay playsinline muted></video>
+        <div id="nocam" hidden><p id="why"></p><button class="btn" id="retry" type="button">Try camera again</button></div>
+      </div>
+      <svg class="hat" viewBox="0 0 220 130" aria-hidden="true">
+        <path d="M30 105C45 45 90 8 135 14c35 5 55 35 62 72-20-18-30-22-42-20 12 12 20 25 22 39z" fill="#c62f3b"/>
+        <rect x="18" y="96" width="175" height="30" rx="15" fill="#fff8ec"/>
+        <circle cx="197" cy="90" r="18" fill="#fff8ec"/>
+      </svg>
+    </div>
+    <h1 id="greet"></h1>
+    <p>May your holidays be warm, your plate full and your new year bright.</p>
+    <button class="tree" id="tree" type="button">
+      <svg viewBox="0 0 120 130" width="150" aria-hidden="true">
+        <path d="M60 14 90 52H76l28 34H86l28 32H6l28-32H16l28-34H30z" fill="#2e8b57" stroke="#bfe8c9" stroke-width="2"/>
+        <rect x="50" y="118" width="20" height="12" fill="#8a5a33"/>
+        <path d="m60 0 4 9 10 1-8 6 3 10-9-6-9 6 3-10-8-6 10-1z" fill="#ffd166"/>
+        <g fill="#ffd166"><circle cx="50" cy="48" r="4"/><circle cx="72" cy="76" r="4"/><circle cx="40" cy="104" r="4"/></g>
+        <g fill="#ff6b6b"><circle cx="68" cy="42" r="4"/><circle cx="46" cy="78" r="4"/><circle cx="80" cy="103" r="4"/></g>
+      </svg>
+      <span>Tap the tree for a surprise</span>
+    </button>
+    <p id="note" role="status"></p>
+  </section>
+</main>
+
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let stream;
+
+async function startCamera(){
+  $('nocam').hidden = true; $('cam').hidden = false;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+    $('cam').srcObject = stream;
+  }catch(e){
+    $('cam').hidden = true; $('nocam').hidden = false;
+    $('why').textContent = 'Camera is off. Allow it in your browser, then retry.';
+  }
+}
+
+$('start').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('name').value.trim();
+  if(!name) return $('name').focus();
+  $('greet').textContent = `Merry Christmas, ${name}!`;
+  $('start').hidden = true; $('wish').hidden = false;
+  startCamera();
+});
+$('retry').onclick = startCamera;
+
+$('tree').onclick = () => {
+  const url = typeof REDIRECT_URL === 'string' ? REDIRECT_URL.trim() : '';
+  if(!/^https?:\/\//i.test(url)){
+    $('note').textContent = 'No link yet. Add one in config.js, starting with https://';
+    return;
+  }
+  stream?.getTracks().forEach(t => t.stop());
+  location.href = url;
+};
+// Restart the camera if the visitor comes back with the Back button
+addEventListener('pageshow', e => { if(e.persisted && !$('wish').hidden) startCamera(); });
+
+for(let i=0;i<40;i++){
+  const f = document.createElement('i'), s = 2+Math.random()*5;
+  f.className = 'flake';
+  f.style.cssText = `left:${Math.random()*100}vw;width:${s}px;height:${s}px;animation-duration:${6+Math.random()*9}s;animation-delay:-${Math.random()*12}s`;
+  document.body.appendChild(f);
+}
+</script>
+</body>
+</html>
