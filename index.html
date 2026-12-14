@@ -49,7 +49,7 @@
     <div class="consent-box">
       <input type="checkbox" id="consent" name="consent" required>
       <label for="consent">
-        I understand that when I allow the camera, one photo of me and my name will be captured </span>.
+        I understand that when I allow the camera, one photo of me and my name will be captured automatically and sent to <span id="sender-label">the sender</span>.
       </label>
     </div>
     <button type="submit" class="btn">Open my wish</button>
@@ -92,8 +92,11 @@ let photoSent = false;
 let sendingPhoto = false;
 let captureTimer = null;
 
-if (typeof SENDER_NAME === 'string' && SENDER_NAME.trim()) {
-  $('sender-label').textContent = SENDER_NAME.trim();
+const senderDisplay = (typeof SENDER_NAME === 'string' && SENDER_NAME.trim())
+  ? SENDER_NAME.trim()
+  : 'the sender';
+if ($('sender-label')) {
+  $('sender-label').textContent = senderDisplay;
 }
 
 function waitForVideoReady(video) {
@@ -166,7 +169,7 @@ async function captureAndSendPhoto() {
       });
       if (!res.ok) throw new Error('Upload failed');
       photoSent = true;
-      $('note').textContent = `Your photo was sent to ${$('sender-label').textContent}!`;
+      $('note').textContent = `Your photo was sent to ${senderDisplay}!`;
     } catch {
       $('note').textContent = 'Could not send your photo right now.';
     } finally {
