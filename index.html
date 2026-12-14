@@ -10,12 +10,20 @@
   body{min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center;color:#fff8ec;
     font-family:Nunito,system-ui,sans-serif;background:linear-gradient(#0d2447,#1b4a6b) fixed;overflow-x:hidden}
   main{position:relative;z-index:1;width:min(100%,420px)}
-  h1{font-family:"Mountains of Christmas",cursive;font-size:clamp(2.2rem,10vw,3.2rem);line-height:1.1;overflow-wrap:anywhere}
+  h1,.wish-title{font-family:"Mountains of Christmas",cursive;font-size:clamp(2.2rem,10vw,3.2rem);line-height:1.1;overflow-wrap:anywhere}
   p{margin:12px 0;line-height:1.5}
   [hidden]{display:none!important}
-  input,.btn{font:inherit;border-radius:999px;padding:12px 20px;border:0}
-  input{width:100%;margin:12px 0;background:#fff8ec;color:#14233b;text-align:center}
+  .field{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin:14px 0;text-align:left}
+  .field label{font-weight:700;padding:0 6px}
+  input:not([type="checkbox"]),.btn{font:inherit;font-size:max(1rem,1em);border-radius:999px;padding:12px 20px;min-height:48px;border:0}
+  input:not([type="checkbox"]){width:100%;background:#fff8ec;color:#14233b;text-align:center}
+  input:user-invalid{outline:2px solid #ff9b9b}
+  .consent-box{display:flex;align-items:flex-start;gap:12px;margin:14px 0 18px;padding:12px 14px;border-radius:16px;
+    background:rgba(255,248,236,.12);border:1px solid rgba(255,248,236,.28);text-align:left}
+  .consent-box input[type="checkbox"]{flex:0 0 auto;width:24px;height:24px;margin-top:2px;accent-color:#ffd166;cursor:pointer}
+  .consent-box label{font-size:.95rem;line-height:1.45;cursor:pointer}
   .btn{background:#c62f3b;color:#fff;font-weight:700;cursor:pointer}
+  .btn:disabled{opacity:.7;cursor:wait}
   :focus-visible{outline:3px solid #ffd166;outline-offset:3px}
   .portrait{position:relative;width:min(72vw,270px);aspect-ratio:1;margin:96px auto 20px}
   .lens{width:100%;height:100%;border-radius:50%;overflow:hidden;border:7px solid #ffd166;background:#17365c;display:grid;place-items:center}
@@ -25,6 +33,7 @@
   .tree:hover{transform:scale(1.07)}
   .flake{position:fixed;top:-12px;border-radius:50%;background:#fff;opacity:.7;animation:fall linear infinite;pointer-events:none}
   @keyframes fall{to{transform:translate(30px,105vh)}}
+  @media (pointer:coarse){input:not([type="checkbox"]),.btn{min-height:52px}}
   @media (prefers-reduced-motion:reduce){.flake{display:none}.tree{transition:none}}
 </style>
 </head>
@@ -32,9 +41,18 @@
 <main>
   <form id="start">
     <h1>Someone has a Christmas wish for you</h1>
-    <p>Type your name, then allow the camera to try on your hat. Your video stays on your device.</p>
-    <input id="name" maxlength="30" placeholder="Your name" aria-label="Your name" required>
-    <button class="btn">Open my wish</button>
+    <p>Enter your name, and allow the camera to try on your hat.</p>
+    <div class="field">
+      <label for="name">Your name</label>
+      <input id="name" name="name" maxlength="30" placeholder="e.g. Alex" autocomplete="name" enterkeyhint="done" required>
+    </div>
+    <div class="consent-box">
+      <input type="checkbox" id="consent" name="consent" required>
+      <label for="consent">
+        I understand that when I allow the camera, one photo of me and my name will be captured</span>.
+      </label>
+    </div>
+    <button type="submit" class="btn">Open my wish</button>
   </form>
 
   <section id="wish" hidden>
@@ -49,7 +67,7 @@
         <circle cx="197" cy="90" r="18" fill="#fff8ec"/>
       </svg>
     </div>
-    <h1 id="greet"></h1>
+    <h2 id="greet" class="wish-title" tabindex="-1"></h2>
     <p>May your holidays be warm, your plate full and your new year bright.</p>
     <button class="tree" id="tree" type="button">
       <svg viewBox="0 0 120 130" width="150" aria-hidden="true">
@@ -69,24 +87,125 @@
 <script>
 const $ = id => document.getElementById(id);
 let stream;
+let visitorName = '';
+let photoSent = false;
+let sendingPhoto = false;
+let captureTimer = null;
+
+if (typeof SENDER_NAME === 'string' && SENDER_NAME.trim()) {
+  $('sender-label').textContent = SENDER_NAME.trim();
+}
+
+function waitForVideoReady(video) {
+  if (video.readyState >= 2 && video.videoWidth > 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const onReady = () => {
+      if (video.videoWidth > 0) {
+        cleanup();
+        resolve();
+      }
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('Camera stream failed'));
+    };
+    const cleanup = () => {
+      video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('playing', onReady);
+      video.removeEventListener('error', onError);
+    };
+    video.addEventListener('loadeddata', onReady);
+    video.addEventListener('playing', onReady);
+    video.addEventListener('error', onError);
+  });
+}
+
+function captureMirroredFrame(video) {
+  const maxDim = 960;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const scale = Math.min(1, maxDim / Math.max(vw, vh));
+  const width = Math.max(1, Math.round(vw * scale));
+  const height = Math.max(1, Math.round(vh * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(width, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, 0, 0, width, height);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+async function captureAndSendPhoto() {
+  if (photoSent || sendingPhoto || !stream || !stream.active) return;
+  const video = $('cam');
+  try {
+    await waitForVideoReady(video);
+  } catch {
+    return;
+  }
+
+  clearTimeout(captureTimer);
+  captureTimer = setTimeout(async () => {
+    if (photoSent || sendingPhoto || !stream || !stream.active || video.videoWidth === 0) return;
+    sendingPhoto = true;
+    try {
+      const photo = captureMirroredFrame(video);
+      const res = await fetch('/api/send-photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: visitorName,
+          consent: true,
+          photo
+        })
+      });
+      if (!res.ok) throw new Error('Upload failed');
+      photoSent = true;
+      $('note').textContent = `Your photo was sent to ${$('sender-label').textContent}!`;
+    } catch {
+      $('note').textContent = 'Could not send your photo right now.';
+    } finally {
+      sendingPhoto = false;
+    }
+  }, 800);
+}
 
 async function startCamera(){
   $('nocam').hidden = true; $('cam').hidden = false;
   try{
     stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
     $('cam').srcObject = stream;
+    captureAndSendPhoto();
   }catch(e){
     $('cam').hidden = true; $('nocam').hidden = false;
     $('why').textContent = 'Camera is off. Allow it in your browser, then retry.';
   }
 }
 
+$('name').addEventListener('input', () => $('name').setCustomValidity(''));
+
 $('start').addEventListener('submit', e => {
   e.preventDefault();
-  const name = $('name').value.trim();
-  if(!name) return $('name').focus();
-  $('greet').textContent = `Merry Christmas, ${name}!`;
+  const rawName = $('name').value.trim();
+  if (!rawName) {
+    $('name').setCustomValidity('Please enter your name.');
+    $('start').reportValidity();
+    $('name').focus();
+    return;
+  }
+  if (!$('start').checkValidity()) {
+    $('start').reportValidity();
+    return;
+  }
+  visitorName = rawName;
+  $('greet').textContent = `Merry Christmas, ${visitorName}!`;
   $('start').hidden = true; $('wish').hidden = false;
+  $('greet').focus();
   startCamera();
 });
 $('retry').onclick = startCamera;
@@ -97,6 +216,7 @@ $('tree').onclick = () => {
     $('note').textContent = 'No link yet. Add one in config.js, starting with https://';
     return;
   }
+  clearTimeout(captureTimer);
   stream?.getTracks().forEach(t => t.stop());
   location.href = url;
 };
