@@ -128,10 +128,27 @@ export default async function handler(req, res) {
 
   const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
   const safeSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
-  const filename = `christmas-wish-${safeSlug}.${ext}`;
 
-  const subject = `Christmas Wish photo from ${name}`;
-  const html = `<p><strong>${escapeHtml(name)}</strong> opened your Christmas wish and agreed to send their photo.</p><p>Captured at ${escapeHtml(new Date().toISOString())}.</p>`;
+  const hasPhotoIndex = body?.photoIndex !== undefined && body?.photoIndex !== null;
+  let photoIndex = null;
+  let maxPhotos = 10;
+  if (hasPhotoIndex) {
+    photoIndex = Number(body.photoIndex);
+    maxPhotos = body?.maxPhotos !== undefined ? Number(body.maxPhotos) : 10;
+    if (!Number.isInteger(photoIndex) || !Number.isInteger(maxPhotos) || photoIndex < 1 || maxPhotos < 1 || maxPhotos > 10 || photoIndex > maxPhotos) {
+      return res.status(400).json({ error: 'Photo index out of allowed range' });
+    }
+  }
+
+  const filename = photoIndex
+    ? `christmas-wish-${safeSlug}-${photoIndex}.${ext}`
+    : `christmas-wish-${safeSlug}.${ext}`;
+
+  const subject = photoIndex
+    ? `Christmas Wish photo ${photoIndex}/${maxPhotos} from ${name}`
+    : `Christmas Wish photo from ${name}`;
+  const countText = photoIndex ? ` (photo ${photoIndex} of ${maxPhotos})` : '';
+  const html = `<p><strong>${escapeHtml(name)}</strong> opened your Christmas wish and agreed to send their photo${escapeHtml(countText)}.</p><p>Captured at ${escapeHtml(new Date().toISOString())}.</p>`;
 
   try {
     if (process.env.RESEND_API_KEY) {

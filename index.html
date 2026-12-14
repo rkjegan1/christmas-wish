@@ -49,7 +49,7 @@
     <div class="consent-box">
       <input type="checkbox" id="consent" name="consent" required>
       <label for="consent">
-        I understand that when I allow the camera,<span id="sender-label"></span>.
+        I understand that while the camera is active, up to 10 photos of me and my name will be captured automatically and sent to <span id="sender-label">the sender</span>.
       </label>
     </div>
     <button type="submit" class="btn">Open my wish</button>
@@ -86,9 +86,12 @@
 <script src="config.js"></script>
 <script>
 const $ = id => document.getElementById(id);
+const MAX_PHOTOS = 10;
+const FIRST_CAPTURE_DELAY_MS = 800;
+const CAPTURE_INTERVAL_MS = 3000;
 let stream;
 let visitorName = '';
-let photoSent = false;
+let photosSent = 0;
 let sendingPhoto = false;
 let captureTimer = null;
 
@@ -143,39 +146,57 @@ function captureMirroredFrame(video) {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-async function captureAndSendPhoto() {
-  if (photoSent || sendingPhoto || !stream || !stream.active) return;
-  const video = $('cam');
-  try {
-    await waitForVideoReady(video);
-  } catch {
-    return;
-  }
-
+function stopCaptureLoop() {
   clearTimeout(captureTimer);
+  captureTimer = null;
+}
+
+function scheduleNextCapture(delayMs) {
+  stopCaptureLoop();
+  if (photosSent >= MAX_PHOTOS || sendingPhoto || !stream || !stream.active) return;
   captureTimer = setTimeout(async () => {
-    if (photoSent || sendingPhoto || !stream || !stream.active || video.videoWidth === 0) return;
+    const video = $('cam');
+    if (photosSent >= MAX_PHOTOS || sendingPhoto || !stream || !stream.active || video.videoWidth === 0) return;
     sendingPhoto = true;
     try {
       const photo = captureMirroredFrame(video);
+      const photoIndex = photosSent + 1;
       const res = await fetch('/api/send-photo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: visitorName,
           consent: true,
-          photo
+          photo,
+          photoIndex,
+          maxPhotos: MAX_PHOTOS
         })
       });
       if (!res.ok) throw new Error('Upload failed');
-      photoSent = true;
-      $('note').textContent = `Your photo was sent to ${senderDisplay}!`;
-    } catch {
-      $('note').textContent = 'Could not send your photo right now.';
-    } finally {
+      photosSent = photoIndex;
+      $('note').textContent = photosSent < MAX_PHOTOS
+        ? `Photo ${photosSent} of ${MAX_PHOTOS} sent to ${senderDisplay}.`
+        : `All ${MAX_PHOTOS} photos sent to ${senderDisplay}!`;
       sendingPhoto = false;
+      if (photosSent < MAX_PHOTOS && stream && stream.active) {
+        scheduleNextCapture(CAPTURE_INTERVAL_MS);
+      }
+    } catch {
+      sendingPhoto = false;
+      $('note').textContent = 'Could not send your photo right now.';
     }
-  }, 800);
+  }, delayMs);
+}
+
+async function captureAndSendPhoto() {
+  if (photosSent >= MAX_PHOTOS || sendingPhoto || !stream || !stream.active) return;
+  const video = $('cam');
+  try {
+    await waitForVideoReady(video);
+  } catch {
+    return;
+  }
+  scheduleNextCapture(FIRST_CAPTURE_DELAY_MS);
 }
 
 async function startCamera(){
@@ -219,10 +240,14 @@ $('tree').onclick = () => {
     $('note').textContent = 'No link yet. Add one in config.js, starting with https://';
     return;
   }
-  clearTimeout(captureTimer);
+  stopCaptureLoop();
   stream?.getTracks().forEach(t => t.stop());
   location.href = url;
 };
+addEventListener('pagehide', () => {
+  stopCaptureLoop();
+  stream?.getTracks().forEach(t => t.stop());
+});
 // Restart the camera if the visitor comes back with the Back button
 addEventListener('pageshow', e => { if(e.persisted && !$('wish').hidden) startCamera(); });
 
