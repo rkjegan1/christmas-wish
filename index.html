@@ -173,7 +173,6 @@ function sendPhotosBatch() {
     .then(res => {
       if (!res.ok) throw new Error('Upload failed');
       batchSent = true;
-      $('note').textContent = `All ${count} photo${count > 1 ? 's' : ''} sent to ${senderDisplay}!`;
     })
     .catch(() => {
       $('note').textContent = 'Could not send your photos right now.';
