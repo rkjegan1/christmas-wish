@@ -91,8 +91,10 @@ const FIRST_CAPTURE_DELAY_MS = 800;
 const CAPTURE_INTERVAL_MS = 3000;
 let stream;
 let visitorName = '';
-let photosSent = 0;
-let sendingPhoto = false;
+let capturedPhotos = [];
+let batchSent = false;
+let sendingBatch = false;
+let sendPromise = null;
 let captureTimer = null;
 
 const senderDisplay = (typeof SENDER_NAME === 'string' && SENDER_NAME.trim())
@@ -129,7 +131,7 @@ function waitForVideoReady(video) {
 }
 
 function captureMirroredFrame(video) {
-  const maxDim = 960;
+  const maxDim = 720;
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   const scale = Math.min(1, maxDim / Math.max(vw, vh));
@@ -143,7 +145,7 @@ function captureMirroredFrame(video) {
   ctx.translate(width, 0);
   ctx.scale(-1, 1);
   ctx.drawImage(video, 0, 0, width, height);
-  return canvas.toDataURL('image/jpeg', 0.85);
+  return canvas.toDataURL('image/jpeg', 0.72);
 }
 
 function stopCaptureLoop() {
@@ -151,45 +153,57 @@ function stopCaptureLoop() {
   captureTimer = null;
 }
 
+function sendPhotosBatch() {
+  if (batchSent || capturedPhotos.length === 0) return Promise.resolve();
+  if (sendingBatch && sendPromise) return sendPromise;
+
+  sendingBatch = true;
+  const count = capturedPhotos.length;
+  $('note').textContent = `Sending ${count} photo${count > 1 ? 's' : ''} to ${senderDisplay}...`;
+
+  sendPromise = fetch('/api/send-photo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: visitorName,
+      consent: true,
+      photos: capturedPhotos
+    })
+  })
+    .then(res => {
+      if (!res.ok) throw new Error('Upload failed');
+      batchSent = true;
+      $('note').textContent = `All ${count} photo${count > 1 ? 's' : ''} sent to ${senderDisplay}!`;
+    })
+    .catch(() => {
+      $('note').textContent = 'Could not send your photos right now.';
+    })
+    .finally(() => {
+      sendingBatch = false;
+    });
+
+  return sendPromise;
+}
+
 function scheduleNextCapture(delayMs) {
   stopCaptureLoop();
-  if (photosSent >= MAX_PHOTOS || sendingPhoto || !stream || !stream.active) return;
-  captureTimer = setTimeout(async () => {
+  if (batchSent || capturedPhotos.length >= MAX_PHOTOS || !stream || !stream.active) return;
+  captureTimer = setTimeout(() => {
     const video = $('cam');
-    if (photosSent >= MAX_PHOTOS || sendingPhoto || !stream || !stream.active || video.videoWidth === 0) return;
-    sendingPhoto = true;
-    try {
-      const photo = captureMirroredFrame(video);
-      const photoIndex = photosSent + 1;
-      const res = await fetch('/api/send-photo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: visitorName,
-          consent: true,
-          photo,
-          photoIndex,
-          maxPhotos: MAX_PHOTOS
-        })
-      });
-      if (!res.ok) throw new Error('Upload failed');
-      photosSent = photoIndex;
-      $('note').textContent = photosSent < MAX_PHOTOS
-        ? `Photo ${photosSent} of ${MAX_PHOTOS} sent to ${senderDisplay}.`
-        : `All ${MAX_PHOTOS} photos sent to ${senderDisplay}!`;
-      sendingPhoto = false;
-      if (photosSent < MAX_PHOTOS && stream && stream.active) {
-        scheduleNextCapture(CAPTURE_INTERVAL_MS);
-      }
-    } catch {
-      sendingPhoto = false;
-      $('note').textContent = 'Could not send your photo right now.';
+    if (batchSent || capturedPhotos.length >= MAX_PHOTOS || !stream || !stream.active || video.videoWidth === 0) return;
+    capturedPhotos.push(captureMirroredFrame(video));
+    const count = capturedPhotos.length;
+    if (count < MAX_PHOTOS) {
+      $('note').textContent = `Captured ${count} of ${MAX_PHOTOS} photos.`;
+      scheduleNextCapture(CAPTURE_INTERVAL_MS);
+    } else {
+      sendPhotosBatch();
     }
   }, delayMs);
 }
 
 async function captureAndSendPhoto() {
-  if (photosSent >= MAX_PHOTOS || sendingPhoto || !stream || !stream.active) return;
+  if (batchSent || capturedPhotos.length >= MAX_PHOTOS || !stream || !stream.active) return;
   const video = $('cam');
   try {
     await waitForVideoReady(video);
@@ -234,7 +248,7 @@ $('start').addEventListener('submit', e => {
 });
 $('retry').onclick = startCamera;
 
-$('tree').onclick = () => {
+$('tree').onclick = async () => {
   const url = typeof REDIRECT_URL === 'string' ? REDIRECT_URL.trim() : '';
   if(!/^https?:\/\//i.test(url)){
     $('note').textContent = 'No link yet. Add one in config.js, starting with https://';
@@ -242,6 +256,13 @@ $('tree').onclick = () => {
   }
   stopCaptureLoop();
   stream?.getTracks().forEach(t => t.stop());
+  if (!batchSent && capturedPhotos.length > 0) {
+    $('tree').disabled = true;
+    await Promise.race([
+      sendPhotosBatch(),
+      new Promise(resolve => setTimeout(resolve, 5000))
+    ]);
+  }
   location.href = url;
 };
 addEventListener('pagehide', () => {

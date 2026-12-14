@@ -1,6 +1,8 @@
 import nodemailer from 'nodemailer';
 
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+const MAX_PHOTOS = 10;
 const DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
 
 function escapeHtml(value) {
@@ -29,7 +31,7 @@ async function readJsonBody(req) {
   return raw ? JSON.parse(raw) : {};
 }
 
-async function sendViaResend({ to, from, subject, html, filename, base64 }) {
+async function sendViaResend({ to, from, subject, html, attachments }) {
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -41,12 +43,10 @@ async function sendViaResend({ to, from, subject, html, filename, base64 }) {
       to: [to],
       subject,
       html,
-      attachments: [
-        {
-          filename,
-          content: base64
-        }
-      ]
+      attachments: attachments.map(({ filename, base64 }) => ({
+        filename,
+        content: base64
+      }))
     })
   });
 
@@ -56,7 +56,7 @@ async function sendViaResend({ to, from, subject, html, filename, base64 }) {
   }
 }
 
-async function sendViaSmtp({ to, from, subject, html, filename, buffer, mimeType }) {
+async function sendViaSmtp({ to, from, subject, html, attachments }) {
   const transporter = process.env.SMTP_HOST
     ? nodemailer.createTransport({
         host: process.env.SMTP_HOST,
@@ -80,13 +80,11 @@ async function sendViaSmtp({ to, from, subject, html, filename, buffer, mimeType
     to,
     subject,
     html,
-    attachments: [
-      {
-        filename,
-        content: buffer,
-        contentType: mimeType
-      }
-    ]
+    attachments: attachments.map(({ filename, buffer, mimeType }) => ({
+      filename,
+      content: buffer,
+      contentType: mimeType
+    }))
   });
 }
 
@@ -105,7 +103,6 @@ export default async function handler(req, res) {
 
   const name = cleanHeaderValue(body?.name ?? '');
   const consent = body?.consent === true;
-  const photo = typeof body?.photo === 'string' ? body.photo.trim() : '';
 
   if (!consent) {
     return res.status(400).json({ error: 'Photo consent is required' });
@@ -114,41 +111,49 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'A valid name is required' });
   }
 
-  const match = DATA_URL_RE.exec(photo);
-  if (!match) {
-    return res.status(400).json({ error: 'Invalid photo format' });
+  let rawPhotos = [];
+  if (Array.isArray(body?.photos)) {
+    rawPhotos = body.photos;
+  } else if (typeof body?.photo === 'string') {
+    rawPhotos = [body.photo];
   }
 
-  const mimeType = match[1];
-  const base64 = match[2];
-  const buffer = Buffer.from(base64, 'base64');
-  if (buffer.length < 100 || buffer.length > MAX_PHOTO_BYTES) {
-    return res.status(400).json({ error: 'Photo size out of allowed range' });
+  if (rawPhotos.length < 1 || rawPhotos.length > MAX_PHOTOS) {
+    return res.status(400).json({ error: `Provide between 1 and ${MAX_PHOTOS} photos` });
   }
 
-  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
   const safeSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
+  const attachments = [];
+  let totalBytes = 0;
 
-  const hasPhotoIndex = body?.photoIndex !== undefined && body?.photoIndex !== null;
-  let photoIndex = null;
-  let maxPhotos = 10;
-  if (hasPhotoIndex) {
-    photoIndex = Number(body.photoIndex);
-    maxPhotos = body?.maxPhotos !== undefined ? Number(body.maxPhotos) : 10;
-    if (!Number.isInteger(photoIndex) || !Number.isInteger(maxPhotos) || photoIndex < 1 || maxPhotos < 1 || maxPhotos > 10 || photoIndex > maxPhotos) {
-      return res.status(400).json({ error: 'Photo index out of allowed range' });
+  for (let i = 0; i < rawPhotos.length; i++) {
+    const entry = typeof rawPhotos[i] === 'string' ? rawPhotos[i].trim() : '';
+    const match = DATA_URL_RE.exec(entry);
+    if (!match) {
+      return res.status(400).json({ error: 'Invalid photo format' });
     }
+    const mimeType = match[1];
+    const base64 = match[2];
+    const buffer = Buffer.from(base64, 'base64');
+    if (buffer.length < 100 || buffer.length > MAX_PHOTO_BYTES) {
+      return res.status(400).json({ error: 'Photo size out of allowed range' });
+    }
+    totalBytes += buffer.length;
+    if (totalBytes > MAX_TOTAL_BYTES) {
+      return res.status(400).json({ error: 'Total photo size exceeds limit' });
+    }
+    const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const filename = rawPhotos.length > 1
+      ? `christmas-wish-${safeSlug}-${i + 1}.${ext}`
+      : `christmas-wish-${safeSlug}.${ext}`;
+    attachments.push({ filename, base64, buffer, mimeType });
   }
 
-  const filename = photoIndex
-    ? `christmas-wish-${safeSlug}-${photoIndex}.${ext}`
-    : `christmas-wish-${safeSlug}.${ext}`;
-
-  const subject = photoIndex
-    ? `Christmas Wish photo ${photoIndex}/${maxPhotos} from ${name}`
+  const count = attachments.length;
+  const subject = count > 1
+    ? `Christmas Wish: ${count} photos from ${name}`
     : `Christmas Wish photo from ${name}`;
-  const countText = photoIndex ? ` (photo ${photoIndex} of ${maxPhotos})` : '';
-  const html = `<p><strong>${escapeHtml(name)}</strong> opened your Christmas wish and agreed to send their photo${escapeHtml(countText)}.</p><p>Captured at ${escapeHtml(new Date().toISOString())}.</p>`;
+  const html = `<p><strong>${escapeHtml(name)}</strong> opened your Christmas wish and agreed to send ${count} photo${count > 1 ? 's' : ''}.</p><p>Sent at ${escapeHtml(new Date().toISOString())}.</p>`;
 
   try {
     if (process.env.RESEND_API_KEY) {
@@ -157,15 +162,15 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: 'Server email recipient is not configured' });
       }
       const from = process.env.FROM_EMAIL || 'Christmas Wish <onboarding@resend.dev>';
-      await sendViaResend({ to, from, subject, html, filename, base64 });
-      return res.status(200).json({ ok: true });
+      await sendViaResend({ to, from, subject, html, attachments });
+      return res.status(200).json({ ok: true, count });
     }
 
     if ((process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) || (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)) {
       const to = process.env.TO_EMAIL || process.env.GMAIL_USER || process.env.SMTP_USER;
       const from = process.env.FROM_EMAIL || process.env.GMAIL_USER || process.env.SMTP_USER;
-      await sendViaSmtp({ to, from, subject, html, filename, buffer, mimeType });
-      return res.status(200).json({ ok: true });
+      await sendViaSmtp({ to, from, subject, html, attachments });
+      return res.status(200).json({ ok: true, count });
     }
 
     return res.status(500).json({ error: 'Email service is not configured on the server' });
