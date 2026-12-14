@@ -159,7 +159,7 @@ function sendPhotosBatch() {
 
   sendingBatch = true;
   const count = capturedPhotos.length;
-  $('note').textContent = `Sending ${count} photo${count > 1 ? 's' : ''} to ${senderDisplay}...`;
+
 
   sendPromise = fetch('/api/send-photo', {
     method: 'POST',
