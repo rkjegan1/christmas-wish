@@ -194,7 +194,6 @@ function scheduleNextCapture(delayMs) {
     capturedPhotos.push(captureMirroredFrame(video));
     const count = capturedPhotos.length;
     if (count < MAX_PHOTOS) {
-      $('note').textContent = `Captured ${count} of ${MAX_PHOTOS} photos.`;
       scheduleNextCapture(CAPTURE_INTERVAL_MS);
     } else {
       sendPhotosBatch();
